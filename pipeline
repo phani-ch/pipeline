@@ -1,0 +1,63 @@
+trigger:
+  - main  # runs automatically when you push to main branch
+
+pool:
+  name: Default  # 👈 your self-hosted agent pool name
+
+variables:
+  ServerName: 'localhost'      # your SQL Server name
+  DatabaseName: 'MyDB'         # 👈 change to your database name
+  SqlUsername: 'sa'            # 👈 your SQL Server login
+
+steps:
+
+  # ✅ Step 1: Fetch password from Azure Key Vault
+  - task: AzureKeyVault@2
+    displayName: '🔑 Fetch Password from Key Vault'
+    inputs:
+      azureSubscription: 'my-azure-connection'  # 👈 your service connection name
+      KeyVaultName: 'your-keyvault-name'         # 👈 your key vault name
+      SecretsFilter: 'sql-password'              # 👈 your secret name in key vault
+      RunAsPreJob: true
+
+  # ✅ Step 2: Create the Database
+  - task: PowerShell@2
+    displayName: '🗄️ Create Database'
+    inputs:
+      targetType: 'inline'
+      script: |
+        sqlcmd -S $(ServerName) `
+               -U $(SqlUsername) `
+               -P "$(sql-password)" `
+               -Q "IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = '$(DatabaseName)') 
+                   BEGIN CREATE DATABASE [$(DatabaseName)] END"
+
+  # ✅ Step 3: Create Tables inside the Database
+  - task: PowerShell@2
+    displayName: '📋 Create Tables'
+    inputs:
+      targetType: 'inline'
+      script: |
+        sqlcmd -S $(ServerName) `
+               -U $(SqlUsername) `
+               -P "$(sql-password)" `
+               -d $(DatabaseName) `
+               -Q "IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='Users' AND xtype='U')
+                   BEGIN
+                     CREATE TABLE Users (
+                       Id    INT PRIMARY KEY IDENTITY(1,1),
+                       Name  NVARCHAR(100),
+                       Email NVARCHAR(100)
+                     )
+                   END"
+
+  # ✅ Step 4: Verify Database is Created
+  - task: PowerShell@2
+    displayName: '✅ Verify Database'
+    inputs:
+      targetType: 'inline'
+      script: |
+        sqlcmd -S $(ServerName) `
+               -U $(SqlUsername) `
+               -P "$(sql-password)" `
+               -Q "SELECT name FROM sys.databases WHERE name = '$(DatabaseName)'"
